@@ -42,7 +42,6 @@ class MainActivity : ComponentActivity() {
             var isListening by remember { mutableStateOf(false) }
             val scope = rememberCoroutineScope()
 
-            // Speech recognition launcher
             val speechLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.StartActivityForResult()
             ) { result ->
@@ -62,7 +61,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Helper to start the mic dialog
             fun startListening() {
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(
@@ -76,7 +74,6 @@ class MainActivity : ComponentActivity() {
                 speechLauncher.launch(intent)
             }
 
-            // Permission launcher
             val permissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { isGranted ->
@@ -98,7 +95,6 @@ class MainActivity : ComponentActivity() {
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
-                    // Header
                     Text(
                         text = "CHITTI 2.0",
                         color = Color(0xFF00E5FF),
@@ -107,7 +103,6 @@ class MainActivity : ComponentActivity() {
                         letterSpacing = 2.sp
                     )
 
-                    // Response Card
                     Card(
                         colors = CardDefaults.cardColors(containerColor = Color(0xFF161D2F)),
                         shape = RoundedCornerShape(20.dp),
@@ -121,7 +116,6 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
-                    // Circular Mic Button
                     Button(
                         onClick = {
                             val hasPermission = ContextCompat.checkSelfPermission(
