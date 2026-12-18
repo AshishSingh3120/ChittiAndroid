@@ -45,11 +45,26 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
 
-    override fun onInit(status: Int) {
+   override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            val result = tts?.setLanguage(Locale.getDefault())
+            val result = tts?.setLanguage(Locale("hi", "IN"))
             isTtsReady = result != TextToSpeech.LANG_MISSING_DATA &&
                 result != TextToSpeech.LANG_NOT_SUPPORTED
+
+            val maleVoice = tts?.voices?.firstOrNull { voice ->
+                val name = voice.name.lowercase()
+                voice.locale.language == Locale.getDefault().language &&
+                    (name.contains("male") || name.contains("man") || name.contains("hi-in-x-hie") || name.contains("hi-in-x-hid"))
+            } ?: tts?.voices?.firstOrNull { voice ->
+                voice.name.lowercase().contains("male")
+            }
+
+            if (maleVoice != null) {
+                tts?.voice = maleVoice
+            }
+
+            tts?.setPitch(0.85f)
+            tts?.setSpeechRate(1.0f)
         }
     }
 
