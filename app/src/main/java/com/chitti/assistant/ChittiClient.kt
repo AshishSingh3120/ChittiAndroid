@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 
 object ChittiClient {
     // Replace with your laptop Wi-Fi IPv4 address or your https:// Render URL
-    const val BASE_URL = "http://192.168.1.5:8000"
+    const val BASE_URL = "http://10.15.172.238:8000"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
