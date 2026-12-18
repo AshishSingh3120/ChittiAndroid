@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.speech.RecognizerIntent
+import android.speech.tts.TextToSpeech
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -30,12 +31,35 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
 
-class MainActivity : ComponentActivity() {
+class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private val backendUrl = "http://10.15.172.238:8000/ask"
+    private var tts: TextToSpeech? = null
+    private var isTtsReady = false
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            val result = tts?.setLanguage(Locale.getDefault())
+            isTtsReady = result != TextToSpeech.LANG_MISSING_DATA &&
+                result != TextToSpeech.LANG_NOT_SUPPORTED
+        }
+    }
+
+    private fun speak(text: String) {
+        if (isTtsReady && text.isNotBlank()) {
+            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "chitti_reply")
+        }
+    }
+
+    override fun onDestroy() {
+        tts?.stop()
+        tts?.shutdown()
+        super.onDestroy()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        tts = TextToSpeech(this, this)
 
         setContent {
             var responseText by remember { mutableStateOf("Tap the mic and ask me anything...") }
@@ -54,6 +78,7 @@ class MainActivity : ComponentActivity() {
                         scope.launch {
                             val reply = askChitti(spokenText)
                             responseText = "You: $spokenText\n\nChitti: $reply"
+                            speak(reply)
                         }
                     } else {
                         responseText = "Didn't catch that. Tap MIC and try again."
@@ -62,6 +87,7 @@ class MainActivity : ComponentActivity() {
             }
 
             fun startListening() {
+                tts?.stop()
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                     putExtra(
                         RecognizerIntent.EXTRA_LANGUAGE_MODEL,
