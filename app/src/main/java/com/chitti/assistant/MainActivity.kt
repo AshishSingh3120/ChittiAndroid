@@ -10,18 +10,26 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import coil.compose.AsyncImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,9 +70,33 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         tts = TextToSpeech(this, this)
 
         setContent {
-            var responseText by remember { mutableStateOf("Tap the mic and ask me anything...") }
+            var responseText by remember { mutableStateOf("Tap the mic or type to ask me anything...") }
+            var imageUrl by remember { mutableStateOf<String?>(null) }
             var isListening by remember { mutableStateOf(false) }
+            var textInput by remember { mutableStateOf("") }
             val scope = rememberCoroutineScope()
+            val scrollState = rememberScrollState()
+
+            fun handleUserQuery(query: String) {
+                if (query.isBlank()) return
+                tts?.stop()
+                responseText = "You: $query\n\nChitti is thinking..."
+                imageUrl = null
+
+                scope.launch {
+                    val result = askChitti(query)
+                    val replyText = result.optString("reply", "")
+                    val imgUrl = result.optString("image_url", "")
+
+                    responseText = "You: $query\n\nChitti: $replyText"
+                    if (imgUrl.isNotEmpty()) {
+                        imageUrl = imgUrl
+                    }
+                    if (replyText.isNotEmpty()) {
+                        speak(replyText)
+                    }
+                }
+            }
 
             val speechLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.StartActivityForResult()
@@ -74,27 +106,16 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                     val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                     val spokenText = matches?.firstOrNull()
                     if (!spokenText.isNullOrBlank()) {
-                        responseText = "You: $spokenText\n\nChitti is thinking..."
-                        scope.launch {
-                            val reply = askChitti(spokenText)
-                            responseText = "You: $spokenText\n\nChitti: $reply"
-                            speak(reply)
-                        }
-                    } else {
-                        responseText = "Didn't catch that. Tap MIC and try again."
+                        handleUserQuery(spokenText)
                     }
                 }
             }
 
             fun startListening() {
-                tts?.stop()
                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(
-                        RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                        RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                    )
+                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Ask Chitti anything...")
+                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Chitti...")
                 }
                 isListening = true
                 speechLauncher.launch(intent)
@@ -103,11 +124,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val permissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { isGranted ->
-                if (isGranted) {
-                    startListening()
-                } else {
-                    responseText = "Microphone permission is required."
-                }
+                if (isGranted) startListening() else responseText = "Microphone permission required."
             }
 
             Surface(
@@ -117,69 +134,138 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.SpaceBetween
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    // Header
                     Text(
                         text = "CHITTI 2.0",
                         color = Color(0xFF00E5FF),
-                        fontSize = 26.sp,
+                        fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
-                        letterSpacing = 2.sp
+                        letterSpacing = 2.sp,
+                        modifier = Modifier.padding(vertical = 12.dp)
                     )
 
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = Color(0xFF161D2F)),
-                        shape = RoundedCornerShape(20.dp),
-                        modifier = Modifier.fillMaxWidth()
+                    // Content Area
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .verticalScroll(scrollState)
+                            .padding(bottom = 12.dp),
+                        verticalArrangement = Arrangement.Top
                     ) {
-                        Text(
-                            text = responseText,
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 16.sp,
-                            modifier = Modifier.padding(20.dp)
-                        )
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFF161D2F)),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    text = responseText,
+                                    color = Color(0xFFE2E8F0),
+                                    fontSize = 16.sp
+                                )
+
+                                imageUrl?.let { url ->
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    AsyncImage(
+                                        model = url,
+                                        contentDescription = "Generated Image",
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(280.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(Color(0xFF0B0F19)),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                }
+                            }
+                        }
                     }
 
-                    Button(
-                        onClick = {
-                            val hasPermission = ContextCompat.checkSelfPermission(
-                                this@MainActivity,
-                                Manifest.permission.RECORD_AUDIO
-                            ) == PackageManager.PERMISSION_GRANTED
-
-                            if (hasPermission) {
-                                startListening()
-                            } else {
-                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                        },
-                        shape = CircleShape,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (isListening) Color(0xFFFF5252) else Color(0xFF00E5FF)
-                        ),
-                        modifier = Modifier.size(88.dp)
+                    // Bottom Input Area
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = if (isListening) "..." else "MIC",
-                            color = Color(0xFF0B0F19),
-                            fontWeight = FontWeight.Bold
+                        TextField(
+                            value = textInput,
+                            onValueChange = { textInput = it },
+                            placeholder = { Text("Ask or say 'generate an image of...'", color = Color(0xFF94A3B8)) },
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = Color(0xFF161D2F),
+                                unfocusedContainerColor = Color(0xFF161D2F),
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                cursorColor = Color(0xFF00E5FF),
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            ),
+                            shape = RoundedCornerShape(24.dp),
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2
                         )
+
+                        if (textInput.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    handleUserQuery(textInput)
+                                    textInput = ""
+                                },
+                                modifier = Modifier
+                                    .size(52.dp)
+                                    .background(Color(0xFF00E5FF), CircleShape)
+                            ) {
+                                Icon(Icons.Default.Send, contentDescription = "Send", tint = Color(0xFF0B0F19))
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    val hasPermission = ContextCompat.checkSelfPermission(
+                                        this@MainActivity,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+
+                                    if (hasPermission) {
+                                        startListening()
+                                    } else {
+                                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
+                                },
+                                shape = CircleShape,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (isListening) Color(0xFFFF5252) else Color(0xFF00E5FF)
+                                ),
+                                modifier = Modifier.size(52.dp),
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Text(
+                                    text = if (isListening) "..." else "MIC",
+                                    color = Color(0xFF0B0F19),
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    private suspend fun askChitti(prompt: String): String = withContext(Dispatchers.IO) {
+    private suspend fun askChitti(prompt: String): JSONObject = withContext(Dispatchers.IO) {
         try {
             val url = URL(backendUrl)
             val conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                connectTimeout = 10000
-                readTimeout = 30000
+                connectTimeout = 15000
+                readTimeout = 45000
                 doOutput = true
             }
 
@@ -194,17 +280,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             val rawResponse = stream?.bufferedReader()?.use { it.readText() } ?: ""
 
             if (responseCode in 200..299) {
-                try {
-                    val json = JSONObject(rawResponse)
-                    json.optString("reply", json.optString("response", rawResponse))
-                } catch (_: Exception) {
-                    rawResponse
-                }
+                JSONObject(rawResponse)
             } else {
-                "Server error ($responseCode): $rawResponse"
+                JSONObject().put("reply", "Server error ($responseCode): $rawResponse")
             }
         } catch (e: Exception) {
-            "Connection error: ${e.message}"
+            JSONObject().put("reply", "Connection error: ${e.message}")
         }
     }
 }
