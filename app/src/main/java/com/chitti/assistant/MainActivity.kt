@@ -1,11 +1,15 @@
 package com.chitti.assistant
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -44,8 +48,12 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private val backendUrl = "https://chittibackend.onrender.com/ask"
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var keepListening = false
+    private var onSpeechResultCallback: ((String) -> Unit)? = null
+    private var onListeningStateChanged: ((Boolean) -> Unit)? = null
 
-   override fun onInit(status: Int) {
+    override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
             val result = tts?.setLanguage(Locale("hi", "IN"))
             isTtsReady = result != TextToSpeech.LANG_MISSING_DATA &&
@@ -65,16 +73,97 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
             tts?.setPitch(0.85f)
             tts?.setSpeechRate(1.0f)
+
+            // Automatically resume listening after Chitti finishes speaking
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {}
+                override fun onDone(utteranceId: String?) {
+                    if (keepListening) {
+                        runOnUiThread { startContinuousListening() }
+                    }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    if (keepListening) {
+                        runOnUiThread { startContinuousListening() }
+                    }
+                }
+            })
         }
+    }
+
+    private fun setupSpeechRecognizer() {
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+        speechRecognizer?.destroy()
+        speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
+            setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {
+                    onListeningStateChanged?.invoke(true)
+                }
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {
+                    onListeningStateChanged?.invoke(false)
+                }
+                override fun onError(error: Int) {
+                    onListeningStateChanged?.invoke(false)
+                    // Restart automatically on silence/timeout if continuous mode is ON
+                    if (keepListening) {
+                        runOnUiThread { startContinuousListening() }
+                    }
+                }
+                override fun onResults(results: Bundle?) {
+                    onListeningStateChanged?.invoke(false)
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val spokenText = matches?.firstOrNull()
+                    if (!spokenText.isNullOrBlank()) {
+                        onSpeechResultCallback?.invoke(spokenText)
+                    } else if (keepListening) {
+                        startContinuousListening()
+                    }
+                }
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+        }
+    }
+
+    private fun startContinuousListening() {
+        if (speechRecognizer == null) {
+            setupSpeechRecognizer()
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+        }
+        try {
+            speechRecognizer?.cancel()
+            speechRecognizer?.startListening(intent)
+        } catch (_: Exception) {
+            onListeningStateChanged?.invoke(false)
+        }
+    }
+
+    private fun stopContinuousListening() {
+        keepListening = false
+        speechRecognizer?.stopListening()
+        speechRecognizer?.cancel()
+        onListeningStateChanged?.invoke(false)
     }
 
     private fun speak(text: String) {
         if (isTtsReady && text.isNotBlank()) {
             tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "chitti_reply")
+        } else if (keepListening) {
+            startContinuousListening()
         }
     }
 
     override fun onDestroy() {
+        keepListening = false
+        speechRecognizer?.destroy()
         tts?.stop()
         tts?.shutdown()
         super.onDestroy()
@@ -83,9 +172,10 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         tts = TextToSpeech(this, this)
+        setupSpeechRecognizer()
 
         setContent {
-            var responseText by remember { mutableStateOf("Tap the mic or type to ask me anything...") }
+            var responseText by remember { mutableStateOf("Tap the mic to start continuous listening, or type below...") }
             var imageUrl by remember { mutableStateOf<String?>(null) }
             var isListening by remember { mutableStateOf(false) }
             var textInput by remember { mutableStateOf("") }
@@ -100,6 +190,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 // Run local device actions (play song, call contact, open app) first
                 if (handleVoiceCommand(this@MainActivity, query)) {
                     responseText = "You: $query\n\nChitti: Done!"
+                    if (keepListening) startContinuousListening()
                     return
                 }
 
@@ -115,38 +206,32 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         imageUrl = imgUrl
                     }
                     if (replyText.isNotEmpty()) {
-                        speak(replyText)
+                        speak(replyText) // Resumes listening automatically inside onDone()
+                    } else if (keepListening) {
+                        startContinuousListening()
                     }
                 }
             }
 
-            val speechLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.StartActivityForResult()
-            ) { result ->
-                isListening = false
-                if (result.resultCode == RESULT_OK && result.data != null) {
-                    val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                    val spokenText = matches?.firstOrNull()
-                    if (!spokenText.isNullOrBlank()) {
-                        handleUserQuery(spokenText)
-                    }
+            // Connect the headless SpeechRecognizer callbacks to Compose state
+            DisposableEffect(Unit) {
+                onSpeechResultCallback = { spokenText -> handleUserQuery(spokenText) }
+                onListeningStateChanged = { listening -> isListening = listening }
+                onDispose {
+                    onSpeechResultCallback = null
+                    onListeningStateChanged = null
                 }
-            }
-
-            fun startListening() {
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                    putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Chitti...")
-                }
-                isListening = true
-                speechLauncher.launch(intent)
             }
 
             val permissionLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.RequestPermission()
             ) { isGranted ->
-                if (isGranted) startListening() else responseText = "Microphone permission required."
+                if (isGranted) {
+                    keepListening = true
+                    startContinuousListening()
+                } else {
+                    responseText = "Microphone permission required."
+                }
             }
 
             Surface(
@@ -248,26 +333,31 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                         } else {
                             Button(
                                 onClick = {
-                                    val hasPermission = ContextCompat.checkSelfPermission(
-                                        this@MainActivity,
-                                        Manifest.permission.RECORD_AUDIO
-                                    ) == PackageManager.PERMISSION_GRANTED
-
-                                    if (hasPermission) {
-                                        startListening()
+                                    if (keepListening || isListening) {
+                                        stopContinuousListening()
                                     } else {
-                                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        val hasPermission = ContextCompat.checkSelfPermission(
+                                            this@MainActivity,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+
+                                        if (hasPermission) {
+                                            keepListening = true
+                                            startContinuousListening()
+                                        } else {
+                                            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
                                     }
                                 },
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = if (isListening) Color(0xFFFF5252) else Color(0xFF00E5FF)
+                                    containerColor = if (isListening || keepListening) Color(0xFFFF5252) else Color(0xFF00E5FF)
                                 ),
                                 modifier = Modifier.size(52.dp),
                                 contentPadding = PaddingValues(0.dp)
                             ) {
                                 Text(
-                                    text = if (isListening) "..." else "MIC",
+                                    text = if (isListening || keepListening) "ON" else "MIC",
                                     color = Color(0xFF0B0F19),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
@@ -311,6 +401,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         }
     }
 }
+
 fun handleVoiceCommand(context: Context, spokenText: String): Boolean {
     val text = spokenText.lowercase().trim()
 
@@ -333,6 +424,6 @@ fun handleVoiceCommand(context: Context, spokenText: String): Boolean {
         text.contains("open spotify") -> {
             DeviceActions.openApp(context, "com.spotify.music")
         }
-        else -> false // Not a device command — send to your backend /ask as usual
+        else -> false
     }
 }
