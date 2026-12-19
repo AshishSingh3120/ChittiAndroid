@@ -1,13 +1,14 @@
-import android.app.SearchManager
-import android.net.Uri
-import android.provider.ContactsContract
-import android.provider.MediaStore
 package com.chitti.assistant
+
 import android.Manifest
+import android.app.SearchManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.provider.ContactsContract
+import android.provider.MediaStore
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -45,7 +46,6 @@ import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
-
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     private val backendUrl = "https://chittibackend.onrender.com/ask"
