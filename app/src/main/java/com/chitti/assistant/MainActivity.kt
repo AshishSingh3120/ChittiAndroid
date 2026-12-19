@@ -41,7 +41,7 @@ import java.util.Locale
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
-    private val backendUrl = "http://10.15.172.238:8000/ask"
+    private val backendUrl = "https://chittibackend.onrender.com/ask"
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
 
