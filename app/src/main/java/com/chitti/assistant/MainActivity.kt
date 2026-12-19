@@ -1,6 +1,6 @@
 package com.chitti.assistant
-
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -95,8 +95,15 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             fun handleUserQuery(query: String) {
                 if (query.isBlank()) return
                 tts?.stop()
-                responseText = "You: $query\n\nChitti is thinking..."
                 imageUrl = null
+
+                // Run local device actions (play song, call contact, open app) first
+                if (handleVoiceCommand(this@MainActivity, query)) {
+                    responseText = "You: $query\n\nChitti: Done!"
+                    return
+                }
+
+                responseText = "You: $query\n\nChitti is thinking..."
 
                 scope.launch {
                     val result = askChitti(query)
@@ -302,5 +309,30 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         } catch (e: Exception) {
             JSONObject().put("reply", "Connection error: ${e.message}")
         }
+    }
+}
+fun handleVoiceCommand(context: Context, spokenText: String): Boolean {
+    val text = spokenText.lowercase().trim()
+
+    return when {
+        text.startsWith("play ") -> {
+            val song = text.removePrefix("play ").trim()
+            DeviceActions.playSong(context, song)
+            true
+        }
+        text.startsWith("call ") -> {
+            val contact = text.removePrefix("call ").trim()
+            DeviceActions.callContact(context, contact)
+        }
+        text.contains("open youtube") -> {
+            DeviceActions.openApp(context, "com.google.android.youtube")
+        }
+        text.contains("open whatsapp") -> {
+            DeviceActions.openApp(context, "com.whatsapp")
+        }
+        text.contains("open spotify") -> {
+            DeviceActions.openApp(context, "com.spotify.music")
+        }
+        else -> false // Not a device command — send to your backend /ask as usual
     }
 }
